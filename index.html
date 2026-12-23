@@ -46,6 +46,7 @@ button:active{transform:scale(.98)}
 .er{color:var(--rd);min-height:1em;margin:4px 0;font-weight:600}
 .ok{color:var(--em);font-weight:600;margin:4px 0}
 .warn{background:#fff3cd;border:1px solid #f0c96d;color:#664d03;padding:8px 12px;border-radius:12px;font-size:.85rem;margin-bottom:10px}
+.sync{background:#e1efe8;border:1px solid var(--em);color:#14533a;padding:6px 10px;border-radius:10px;font-size:.8rem;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .rc{background:#fff;color:#000;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;width:100%;max-width:290px;margin:0 auto 12px;padding:12px;border-radius:10px;border:1px solid var(--ln)}
 .lg{text-align:center;color:#000}.rn{text-align:center;font:800 18px system-ui}.rs{text-align:center;font-size:13px}
 .ds{border-top:2px dashed #000;margin:8px 0}.rr{display:flex;justify-content:space-between;gap:8px;font-size:13px;margin:3px 0}
@@ -58,10 +59,25 @@ button:active{transform:scale(.98)}
 </head>
 <body>
 <div id="app"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
 <script>
 (function(){
 "use strict";
 var K = "diydor_pos_v4";
+var firebaseConfig = {
+  apiKey: "AIzaSyD4HRcdW5bIbFYXo0YPfD5VhMxLkIYv7fc",
+  authDomain: "sahobiddin-numonov.firebaseapp.com",
+  projectId: "sahobiddin-numonov",
+  storageBucket: "sahobiddin-numonov.firebasestorage.app",
+  messagingSenderId: "297689286038",
+  appId: "1:297689286038:web:918f3a47a284df859ec9b7",
+  measurementId: "G-SCB3VY52C7"
+};
+
 var CT = [
   ["osh","Osh","🍲"],
   ["siltama","Siltama","🥟"],
@@ -126,13 +142,99 @@ function loadData(){
 }
 
 var S = loadData();
-if(!S.fee) S.fee = {};
-if(!S.rsvc) S.rsvc = {};
-if(!S.o) S.o = {};
-if(!S.h) S.h = [];
-if(!S.b) S.b = [];
-if(!S.lg) S.lg = [];
-if(!S.w || !S.w.length) S.w = [{n:"Ofitsiant 1",pin:"3333"},{n:"Ofitsiant 2",pin:"4444"}];
+function ensureShape(d){
+  if(!d.fee) d.fee = {};
+  if(!d.rsvc) d.rsvc = {};
+  if(!d.o) d.o = {};
+  if(!d.h) d.h = [];
+  if(!d.b) d.b = [];
+  if(!d.lg) d.lg = [];
+  if(!d.w || !d.w.length) d.w = [{n:"Ofitsiant 1",pin:"3333"},{n:"Ofitsiant 2",pin:"4444"}];
+  d.h = d.h.filter(function(x){ return Date.now()-x.d < 31*864e5; });
+  d.lg = d.lg.filter(function(x){ return Date.now()-x.d < 7*864e5; });
+  return d;
+}
+ensureShape(S);
+
+/* --- Firebase Sync --- */
+var fbApp = null, fbAuth = null, fbDb = null, fbDoc = null;
+var fbUser = null, fbStatus = "Ulanmoqda...", fbErr = "", fbUnsub = null;
+var applyingRemote = false, syncTimer = null;
+
+function initFirebase(){
+  if(typeof firebase === "undefined"){
+    fbStatus = "Offline (local)";
+    return;
+  }
+  try{
+    fbApp = firebase.initializeApp(firebaseConfig);
+    fbAuth = firebase.auth();
+    fbDb = firebase.firestore();
+    fbDoc = fbDb.collection("diydor_pos").doc("main");
+    fbAuth.onAuthStateChanged(function(user){
+      fbUser = user;
+      if(user){
+        fbStatus = "Online ✓";
+        fbErr = "";
+        startFirestoreListen();
+      }else{
+        if(fbUnsub){ fbUnsub(); fbUnsub = null; }
+        fbStatus = "Bulutga kirilmagan";
+      }
+      R();
+    });
+  }catch(err){
+    fbStatus = "Firebase xato";
+    fbErr = err.message || String(err);
+  }
+}
+
+function startFirestoreListen(){
+  if(fbUnsub || !fbDoc) return;
+  fbUnsub = fbDoc.onSnapshot(function(snap){
+    if(snap.exists){
+      var d = snap.data();
+      if(d && d.payload){
+        try{
+          var parsed = JSON.parse(d.payload);
+          if(parsed && parsed.m && parsed.pin){
+            applyingRemote = true;
+            S = ensureShape(parsed);
+            try{
+              localStorage.setItem(K, JSON.stringify(S));
+              localStorage.setItem("ch4", JSON.stringify(S));
+            }catch(e){}
+            applyingRemote = false;
+            R();
+          }
+        }catch(e){}
+      }
+    }else{
+      pushToCloud();
+    }
+  }, function(err){
+    fbStatus = "Sinxron xato";
+    fbErr = err.message || String(err);
+    R();
+  });
+}
+
+function pushToCloud(){
+  if(!fbUser || !fbDoc || applyingRemote) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(function(){
+    fbDoc.set({
+      payload: JSON.stringify(S),
+      updatedAt: Date.now()
+    }).then(function(){
+      fbStatus = "Online ✓";
+      fbErr = "";
+    }).catch(function(err){
+      fbStatus = "Saqlash xato";
+      fbErr = err.message || String(err);
+    });
+  }, 250);
+}
 
 function sv(){
   try{
@@ -142,6 +244,7 @@ function sv(){
   }catch(err){
     storageOK = false;
   }
+  pushToCloud();
 }
 
 function pad2(n){ return String(n).padStart(2,"0"); }
@@ -155,8 +258,6 @@ function fmtDateTime(t){
 }
 function td(){ return dk(Date.now()); }
 function hm(){ var d = new Date(); return pad2(d.getHours())+":"+pad2(d.getMinutes()); }
-S.h = S.h.filter(function(x){ return Date.now()-x.d < 31*864e5; });
-S.lg = S.lg.filter(function(x){ return Date.now()-x.d < 7*864e5; });
 
 var V = {s:"pin",who:"",pin:"",role:"",k:null,cat:null,md:"",chek:"",msg:"",f:{},st:"room",rd:td()};
 var CF = null;
@@ -236,7 +337,12 @@ function go(s,x){
 
 var LOGO = '<svg viewBox="0 0 64 64" width="40" height="40" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="32" cy="32" r="29"/><path d="M19 31h26v7a13 13 0 0 1-26 0z" fill="currentColor"/><path d="M45 34h4a5 5 0 0 1 0 9h-3M19 34l-6-4M25 31c0-7 14-7 14 0"/><circle cx="32" cy="22" r="1.8" fill="currentColor"/></svg>';
 function head(t){
-  return '<div class="top"><div class="lgo">'+LOGO+'</div><div class="tt"><h1>'+esc(S.name)+'</h1><small>'+(t||"")+'</small></div>'+(V.role?'<button class="ex" onclick="APP.logout()">⎋</button>':'')+'</div>'+
+  var syncBar = '';
+  if(fbAuth && !fbUser){
+    syncBar = '<div class="sync"><span>☁️ Bulut sinxronlash o‘chiq</span><button style="padding:5px 10px;font-size:.8rem" onclick="APP.fbLoginMd()">Kirish</button></div>';
+  }
+  return '<div class="top"><div class="lgo">'+LOGO+'</div><div class="tt"><h1>'+esc(S.name)+'</h1><small>'+(t||"")+(fbUser?' · ☁️ Online':'')+'</small></div>'+(V.role?'<button class="ex" onclick="APP.logout()">⎋</button>':'')+'</div>'+
+    syncBar+
     (!storageOK ? '<div class="warn">⚠️ Brauzer xotirasi cheklangan (iframe/Google Sites). Ma’lumotlar yo‘qolmasligi uchun Sozlamalar → Zaxira bo‘limidan JSON nusxa oling.</div>' : '');
 }
 
@@ -433,7 +539,13 @@ function pSet(){
       }).join("")+'<button class="b" onclick="APP.addW()">+ Ofitsiant qo‘shish</button>';
   }
   if(V.st=="bk"){
-    h += '<div class="card"><p><small>Zaxira nusxa: matnni nusxalab saqlang yoki JSON faylga yuklab oling.</small></p>'+
+    h += '<div class="card"><b>Firebase bulutli sinxronlash</b><p><small>Holat: <b>'+esc(fbStatus)+'</b>'+(fbUser?' ('+esc(fbUser.email)+')':'')+'</small></p>'+
+      (fbErr?'<p class="er">'+esc(fbErr)+'</p>':'')+
+      (fbUser
+        ? '<button class="b" onclick="APP.fbPushNow()">☁️ Hozir bulutga yuborish</button><button class="b rd" onclick="APP.fbLogout()">Bulutdan chiqish</button>'
+        : '<button class="b" onclick="APP.fbLoginMd()">☁️ Firebase’ga kirish (kassa@diydor.uz)</button>')+
+      '</div>'+
+      '<div class="card"><p><small>Zaxira nusxa: matnni nusxalab saqlang yoki JSON faylga yuklab oling.</small></p>'+
       '<textarea id="bkp" rows="5">'+esc(JSON.stringify(S))+'</textarea>'+
       '<button class="b" onclick="APP.dl()">⬇ Faylga yuklab olish (.json)</button>'+
       '<button class="b au" onclick="APP.rest()">⬆ Matndan tiklash</button>'+
@@ -460,6 +572,36 @@ function ask(t,fn2){
 window.APP = {
   go: go,
   logout: function(){ V.role=""; V.who=""; go("pin",{pin:""}); },
+  fbLoginMd: function(){
+    V.md = '<h3>Firebase kirish</h3>'+
+      '<label><small>Email</small></label><input id="fbem" type="email" value="kassa@diydor.uz">'+
+      '<label><small>Parol</small></label><input id="fbpw" type="password" placeholder="Parolni kiriting">'+
+      '<p class="er" id="fber">'+esc(fbErr)+'</p>'+
+      '<button class="b" onclick="APP.fbSignIn()">Kirish</button>'+
+      '<button class="b" onclick="APP.closeMd()" style="background:var(--wd2);color:var(--fg)">Yopish</button>';
+    R();
+  },
+  fbSignIn: function(){
+    if(!fbAuth){ return; }
+    var em = $("fbem").value.trim(), pw = $("fbpw").value;
+    fbAuth.signInWithEmailAndPassword(em, pw).then(function(){
+      fbErr = "";
+      V.md = "";
+      R();
+    }).catch(function(err){
+      fbErr = err.message || "Kirishda xato";
+      var el = $("fber");
+      if(el) el.textContent = fbErr;
+    });
+  },
+  fbLogout: function(){
+    if(fbAuth) fbAuth.signOut();
+  },
+  fbPushNow: function(){
+    pushToCloud();
+    V.msg = "Yuborildi";
+    R();
+  },
   pk: function(k){
     if(k=="C") V.pin="";
     else if(k=="⌫") V.pin = V.pin.slice(0,-1);
@@ -623,12 +765,13 @@ window.APP = {
     try{
       var d=JSON.parse($("bkp").value);
       if(!d.m||!d.pin) throw 0;
-      S=d; if(!S.rsvc) S.rsvc={}; if(!S.fee) S.fee={};
+      S=ensureShape(d);
       sv(); V.msg="Tiklandi"; R();
     }catch(err){ V.msg="Matn noto‘g‘ri"; R(); }
   }
 };
 
+initFirebase();
 R();
 })();
 </script>
