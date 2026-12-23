@@ -205,7 +205,11 @@ function startFirestoreListen(){
               localStorage.setItem("ch4", JSON.stringify(S));
             }catch(e){}
             applyingRemote = false;
-            R();
+
+            // Foydalanuvchi yozayotgan bo'lsa klaviatura yopilmasligi uchun qayta chizmaymiz
+            var ae = document.activeElement;
+            var isTyping = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT");
+            if(!isTyping) R();
           }
         }catch(e){}
       }
